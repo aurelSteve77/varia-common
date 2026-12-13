@@ -1,0 +1,49 @@
+[project]
+name = "varia-common"
+version = "0.1.0"
+description = "Shared Pydantic models, cause taxonomy and reward function of the Varia project."
+readme = "README.md"
+requires-python = ">=3.14"
+license = "MIT"
+authors = [{ name = "Steve Aurel" }]
+dependencies = [
+    "pydantic>=2.11",
+]
+
+[project.scripts]
+varia-common = "varia_common.cli:app"
+
+[project.urls]
+Repository = "https://github.com/aurelSteve77/varia-common"
+Specification = "https://github.com/aurelSteve77/varia-common/blob/main/docs/SPEC.md"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "ruff>=0.11",
+    "mypy>=1.15",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<1.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "N"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["typer.Argument", "typer.Option"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+ignore_missing_imports = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
