@@ -5,7 +5,7 @@
 
 ## Summary
 
-Varia trains a small open model (1.7B, then 4B) to do the job of an FP&A analyst: explain why a
+Varia trains a small open model (Qwen3.5-2B, then Qwen3.5-4B) to do the job of an FP&A analyst: explain why a
 KPI deviates from its budget by investigating a data warehouse. The training environment is
 generated automatically with an exactly known ground truth: a cause is planted in the data and the
 agent has to find it.
@@ -41,7 +41,7 @@ study of what the **graph structure** brings (graph-aware linker, reward on the 
 
 | Topic | Decision |
 | --- | --- |
-| Models | Qwen family, 1.7B then 4B (or the closest sizes of the latest generation) |
+| Models | Qwen3.5-2B then Qwen3.5-4B, the latest small Qwen generation (February 2026) |
 | Data | Grounded in real public data, downloaded and scraped; synthetic data is only used to plant causes and vary schemas |
 | SFT question | The project explicitly measures whether SFT before RL helps, and with which data |
 | Harness | Built on LangGraph (LangChain), tools exposed through an MCP server |
@@ -103,9 +103,11 @@ data.
 2. **Calibration**: seasonality, price elasticity, product mix, customer churn and noise levels
    are measured on the real data. The generator draws its parameters from these distributions
    instead of inventing them.
-3. **Realistic budget**: each task's budget is a forecast made from the real history (seasonal
-   naive or a time-series model). The variance therefore always contains some natural noise, as
-   in a real company.
+3. **Budget**: in v0, each segment's budget equals its unperturbed actuals within a controlled
+   noise (σ = 2% by default, set by the `signal_to_noise` knob), as if built by a good planning
+   team. A seasonal-naive budget (same month last year, growth-adjusted) is implemented but kept
+   for harder levels: measured on Olist, it carries a global bias of −17% to −60% because of the
+   marketplace's 2017 growth, which would drown any planted cause.
 4. **Two generation modes**:
    - *Real + perturbation*: take a real base (Olist, Online Retail), compute the budget, then
      plant the cause in the actuals.
@@ -214,7 +216,12 @@ but in the framework a real team would use.
 - **Model**: LangChain's `ChatOpenAI`, pointed at an OpenAI-compatible vLLM server with Qwen's
   tool-call parser. For the frontier evaluation, only the URL and the model name change.
 - **Execution**: everything runs in the same process or on the same machine (read-only DuckDB,
-  pandas sandbox), without Docker, so it is compatible with HF Jobs.
+  pandas sandbox), without Docker, so it is compatible with HF Jobs. Training and evaluation use
+  in-process tools (no subprocess per episode); the MCP server wraps the same implementations for
+  cross-harness tests.
+- **Local model server**: `varia-harness serve-local` serves a Qwen model with transformers
+  behind an OpenAI-compatible API and parses Qwen3.5's XML tool calls, for development on a CPU
+  or a small GPU without vLLM.
 - **Traces**: every episode is serialised (messages, tool calls, outputs, reward) as JSONL. These
   traces feed SFT, debugging and the articles.
 
@@ -299,9 +306,9 @@ sub-graphs, 95th-percentile CPU latency. The key curve: recall as a function of 
 ## RL training (varia-agent)
 
 A LoRA is trained with GRPO inside the harness, on tasks filtered so that the base model solves
-them sometimes. Two sizes: 1.7B to iterate fast, 4B for the final results.
+them sometimes. Two sizes: 2B to iterate fast, 4B for the final results.
 
-**Models**: Qwen family, 1.7B then 4B (or the closest sizes of the latest generation at launch),
+**Models**: Qwen3.5-2B then Qwen3.5-4B (the latest small Qwen generation; revisit if a newer one ships),
 checking tool-calling support in vLLM and TRL. Thinking mode off during rollouts, as in the post.
 
 **Reward**
@@ -355,7 +362,7 @@ This is a research question in its own right, and a good article. SFT is kept si
 
 **Hypotheses**
 
-1. SFT speeds up the start of RL (more qualified tasks at the first stage), especially at 1.7B.
+1. SFT speeds up the start of RL (more qualified tasks at the first stage), especially at 2B.
 2. SFT alone improves format and tool use but generalises worse than RL to unseen causes and to
    varia-real.
 3. SFT on the scripted expert reduces trajectory diversity and can slow RL down afterwards. This is
@@ -366,7 +373,7 @@ and trajectory source.
 
 **Starting configuration**
 
-| Parameter | 1.7B | 4B |
+| Parameter | 2B | 4B |
 | --- | --- | --- |
 | Trainer | `GRPOTrainer` or `AsyncGRPOTrainer` (TRL) | Same |
 | LoRA | rank 32, `all-linear` targets | Same |
@@ -420,7 +427,7 @@ tool calls, tokens and cost per task.
 | Schema size from 10 to 500 tables | When does the small model without a linker collapse? |
 | Reward C only / C + I / full | Does the evidence-path term reduce lucky guesses? |
 | Business causes only / data only / mixed | Does the model learn to tell a real variance from a bug? |
-| 1.7B vs 4B, with and without RL | RL gain by model size |
+| 2B vs 4B, with and without RL | RL gain by model size |
 | `decompose` tool available or not | Does the agent reason, or lean on the tool? |
 
 The **SFT arms** described in the training section (base, SFT only by source, RL only, SFT then
@@ -437,9 +444,9 @@ loop runs on a tiny model and 5 tasks before any paid job.
 
 | Item | GPU | Hourly price | Estimated duration | Estimated cost |
 | --- | --- | --- | --- | --- |
-| Task qualification (1.7B, 4 attempts) | L4, 24 GB | $0.80 | 4 to 6 h | $3 to $5 |
+| Task qualification (2B, 4 attempts) | L4, 24 GB | $0.80 | 4 to 6 h | $3 to $5 |
 | Linker training | L4, 24 GB | $0.80 | 3 to 5 h per run | $3 to $4 |
-| GRPO run, 1.7B | L40S, 48 GB | $1.80 | 8 to 12 h | $15 to $22 |
+| GRPO run, 2B | L40S, 48 GB | $1.80 | 8 to 12 h | $15 to $22 |
 | GRPO run, 4B | A100, 80 GB | $2.50 | 10 to 15 h | $25 to $38 |
 | Full varia-bench evaluation (one model) | L4 or L40S | $0.80 to $1.80 | 2 to 4 h | $2 to $7 |
 | Frontier baseline via API (660 tasks) | — | — | — | To measure on 20 tasks before launching everything |
@@ -468,24 +475,25 @@ The timeline assumes about 20 hours per week, roughly 9 of them spent building a
 | --- | --- | --- | --- |
 | 0. Foundations | Dec 14 → Jan 10 | Repos, LangGraph harness + MCP server (3 tools), Olist and Online Retail II ingested into DuckDB, generator v0 in "real + perturbation" mode (5 business causes, controls), base Qwen and a frontier model measured on 50 tasks | The frontier model solves 40 to 80%; the LangGraph → vLLM chain handles Qwen's tool calls |
 | 1. Data and generator v1 | Jan 11 → Feb 14 | SEC XBRL, OFGL, ECB and BIRD / Spider 2.0 skeletons ingested; calibrated distributions; 3 complete graphs, data causes, validation; varia-bench v0.1; varia-real labelling starts | Benchmark published, article 1 |
-| 2. SFT | Feb 15 → Mar 7 | Scripted-expert, RFT and frontier trajectories; 1.7B SFT runs; first "SFT only" results | First adapter published, article 2 (SFT: what works and what does not) |
-| 3. RL | Mar 8 → Apr 11 | Token proxy, qualification, 1.7B GRPO from the base model and from the best SFT | Answer to "does SFT help?" at 1.7B, article 3 |
+| 2. SFT | Feb 15 → Mar 7 | Scripted-expert, RFT and frontier trajectories; 2B SFT runs; first "SFT only" results | First adapter published, article 2 (SFT: what works and what does not) |
+| 3. RL | Mar 8 → Apr 11 | Token proxy, qualification, 2B GRPO from the base model and from the best SFT | Answer to "does SFT help?" at 2B, article 3 |
 | 4. Schema linker | Apr 12 → May 23 | Spider and BIRD pre-training, training on varia-env, graph layers, curves by schema size | The graph-aware linker beats the text-only encoder on large schemas, article 4 |
 | 5. Final agent and ablations | May 24 → Jul 4 | 4B agent with the linker, every ablation (including SFT at 4B), full varia-real, linker served in Rust | Complete ablation table |
 | 6. Paper | Jul 5 → Aug 15 | Writing, arXiv, workshop submission (deadlines to check from May) | Paper on arXiv |
 | 7. Product | Sep → Oct | Public demo (Space) on open data, PyPI packages, 10 external users | Article 5 |
 
-**Phase 0 checklist**
+**Phase 0 checklist** (results in
+[varia-eval/docs/phase0.md](https://github.com/aurelSteve77/varia-eval/blob/main/docs/phase0.md))
 
 - [x] Create the repos (uv, ruff, mypy, pytest, CI) and the shared models.
-- [ ] Create the empty varia-bench dataset on the Hub.
-- [ ] Download Olist and Online Retail II, load them into DuckDB and draw their schema.
-- [ ] Build a minimal LangGraph agent with 3 tools (`list_tables`, `sql`, `submit`) served by an
-      MCP server.
-- [ ] Compute a seasonal-naive monthly budget on Olist, plant a price effect on one category,
-      write the oracle query.
-- [ ] Have a frontier model solve 5 tasks through the harness to check that the task makes sense.
-- [ ] Run a 5-minute HF test job with vLLM and Qwen 1.7B, and check tool calls end to end.
+- [x] Download Olist and Online Retail II (plus ECB rates and calendars), load them into DuckDB.
+- [x] Build the LangGraph agent with 6 tools, in-process and through an MCP server.
+- [x] Budget, planted causes (price, volume, duplicating join, unit change, controls), oracle
+      queries and identifiability check on real data; 100 validated tasks.
+- [x] Heuristic baseline on the 100 tasks; Qwen3.5-2B smoke test through the harness on CPU.
+- [ ] Create the empty varia-bench dataset on the Hub (needs a Hugging Face token).
+- [ ] Have a frontier model solve 5 tasks through the harness (needs an API key).
+- [ ] Run a 5-minute HF test job with vLLM and Qwen3.5-2B (needs a token and credits).
 
 ## Deliverables and communication
 
@@ -511,7 +519,7 @@ portfolio stays solid.
 1. Building a verifiable RL environment for financial variance analysis, grounded in real public
    data.
 2. SFT for small agents: scripted experts, self-distillation or frontier traces?
-3. Does SFT help before RL? GRPO on a 1.7B variance-analysis agent, for under X €.
+3. Does SFT help before RL? GRPO on a 2B variance-analysis agent, for under X €.
 4. Schema linking on graphs: when does structure beat text?
 5. From planted causes to real ones: what transfers, and a local FP&A analyst agent.
 
@@ -526,7 +534,7 @@ headline visual: the demo where the agent walks up the causal graph to the cause
 | Reward hacking (guessing the most frequent cause) | Good accuracy but low evidence-path coverage | Balanced taxonomy, E term, control tasks |
 | Base model too weak at the start | Fewer than 10% of tasks qualify | SFT warm start, curriculum starting at 10 tables |
 | GRPO instability | Rollout collapse, falling reward | Lower learning rate, frequent checkpoints, small tuning runs first |
-| Compute budget overrun | More than $55 spent before the end of the month | Systematic local debugging, stay at 1.7B until phase 4 |
+| Compute budget overrun | More than $55 spent before the end of the month | Systematic local debugging, stay at 2B until phase 4 |
 | Overlap with DataTrace or upcoming work | A new paper on the same topic | Stress business causes, RL training and the graph; cite and compare |
 | Lack of time | Two missed exit criteria in a row | Drop the graph-aware linker (keep the text version) before dropping RL |
 | Olist's non-commercial license vs a paid product | — | Olist is used for research and the benchmark; the product demo uses openly licensed sources (Online Retail II, SEC, OFGL) |
